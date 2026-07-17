@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "142997960070",
+    "project_id": "eldracare",
+    "storage_bucket": "eldracare.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:142997960070:android:815ef8bea0ef6e6475e807",
+        "android_client_info": {
+          "package_name": "com.example.eldracare"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD8t00zr97sdNYBqEQSOoOvXEzhU20XbHI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
