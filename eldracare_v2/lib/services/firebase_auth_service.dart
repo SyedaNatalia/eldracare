@@ -5,18 +5,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/app_user.dart';
 
-/// Backs signup / PIN login with real Firebase Auth + Firestore.
-///
-/// Pairing flow:
-///   1. Guardian signs up → a unique pairingCode (e.g. "7K9-QXR2") is
-///      generated and stored in both the guardian's user doc AND a top-level
-///      `pairing_codes/{code}` doc pointing at the guardian's family doc id.
-///   2. Person signs up → enters the guardian's pairing code.
-///      The service looks up the code, finds the guardian's family doc,
-///      writes the person into that same family doc, and cross-links both
-///      records (linkedPersonName / linkedGuardianId).
-///   3. The pairing code is NOT consumed — it stays active so the guardian
-///      can share it again if needed, and can be regenerated from the profile.
 class FirebaseAuthService {
   FirebaseAuthService._();
   static final FirebaseAuthService instance = FirebaseAuthService._();
@@ -26,6 +14,7 @@ class FirebaseAuthService {
 
   static const _kFamilyIdKey = 'session_family_id';
   static const _kRoleKey = 'session_role';
+  static const _kPersonIdKey = 'session_person_id';
 
   CollectionReference<Map<String, dynamic>> get _families =>
       _db.collection('families');
@@ -33,27 +22,34 @@ class FirebaseAuthService {
   CollectionReference<Map<String, dynamic>> get _pairingCodes =>
       _db.collection('pairing_codes');
 
+  /// Subcollection of persons linked to one guardian's family doc.
+  CollectionReference<Map<String, dynamic>> _personsCol(String familyId) =>
+      _families.doc(familyId).collection('persons');
+
   // ─── Session persistence ─────────────────────────────────────────────────
 
-  Future<void> _saveSession(String familyId, UserRole role) async {
+  Future<void> _saveSession(String familyId, UserRole role, {String personId = ''}) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kFamilyIdKey, familyId);
     await prefs.setString(_kRoleKey, role == UserRole.guardian ? 'guardian' : 'person');
+    await prefs.setString(_kPersonIdKey, personId);
   }
 
   Future<void> _clearSession() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kFamilyIdKey);
     await prefs.remove(_kRoleKey);
+    await prefs.remove(_kPersonIdKey);
   }
 
-  /// Returns saved (familyId, roleKey) or null if no session exists.
-  Future<({String familyId, String roleKey})?> getSavedSession() async {
+  /// Returns saved (familyId, roleKey, personId) or null if no session exists.
+  Future<({String familyId, String roleKey, String personId})?> getSavedSession() async {
     final prefs = await SharedPreferences.getInstance();
     final familyId = prefs.getString(_kFamilyIdKey);
     final roleKey = prefs.getString(_kRoleKey);
+    final personId = prefs.getString(_kPersonIdKey) ?? '';
     if (familyId == null || roleKey == null) return null;
-    return (familyId: familyId, roleKey: roleKey);
+    return (familyId: familyId, roleKey: roleKey, personId: personId);
   }
 
   /// Rehydrates AppUser from Firestore using saved session.
@@ -62,13 +58,18 @@ class FirebaseAuthService {
     if (session == null) return null;
 
     try {
-      final snap = await _families.doc(session.familyId).get();
-      if (!snap.exists) return null;
-
-      final roleMap = snap.data()?[session.roleKey] as Map<String, dynamic>?;
-      if (roleMap == null) return null;
-
-      return AppUser.fromMap(roleMap);
+      if (session.roleKey == 'guardian') {
+        final snap = await _families.doc(session.familyId).get();
+        if (!snap.exists) return null;
+        final roleMap = snap.data()?['guardian'] as Map<String, dynamic>?;
+        if (roleMap == null) return null;
+        return AppUser.fromMap(roleMap);
+      } else {
+        if (session.personId.isEmpty) return null;
+        final snap = await _personsCol(session.familyId).doc(session.personId).get();
+        if (!snap.exists) return null;
+        return AppUser.fromMap(snap.data()!);
+      }
     } catch (_) {
       return null;
     }
@@ -146,6 +147,9 @@ class FirebaseAuthService {
   }
 
   /// Person signup: looks up guardian's pairing code and pairs with them.
+  /// Adds the person as a NEW doc in the guardian's `persons` subcollection —
+  /// supports many persons under one guardian (the pairing code stays valid
+  /// so it can be reused for additional persons).
   Future<AppUser> signUpPerson({
     required String name,
     required int age,
@@ -171,11 +175,12 @@ class FirebaseAuthService {
     final snap = await familyDoc.get();
     final guardianMap = snap.data()?['guardian'] as Map<String, dynamic>?;
 
+    final personId = 'RES-${DateTime.now().millisecondsSinceEpoch}';
     final person = AppUser(
       uid: credential.uid,
       name: name,
       role: UserRole.person,
-      id: 'RES-${DateTime.now().millisecondsSinceEpoch}',
+      id: personId,
       age: age,
       phone: phone,
       emergencyContact: emergencyContact,
@@ -188,20 +193,11 @@ class FirebaseAuthService {
       linkedGuardianId: guardianMap?['uid'] ?? '',
     );
 
-    // Write person into the guardian's family doc.
-    await familyDoc.set({'person': person.toMap()}, SetOptions(merge: true));
+    // Write person as its own doc inside the guardian's `persons` subcollection
+    // — does NOT overwrite any previously linked person.
+    await _personsCol(familyId).doc(personId).set(person.toMap());
 
-    // Backfill guardian's linkedPersonName / linkedPersonPhone.
-    if (guardianMap != null) {
-      await familyDoc.set({
-        'guardian': {
-          'linkedPersonName': name,
-          'linkedPersonPhone': phone,
-        }
-      }, SetOptions(merge: true));
-    }
-
-    await _saveSession(familyId, UserRole.person);
+    await _saveSession(familyId, UserRole.person, personId: personId);
 
     return person;
   }
@@ -234,20 +230,39 @@ class FirebaseAuthService {
 
   // ─── Sign in ─────────────────────────────────────────────────────────────
 
-  /// PIN login: searches across ALL family docs for a matching role + PIN.
+  /// PIN login.
+  /// Guardian: searches across ALL family docs for a matching PIN.
+  /// Person: searches across ALL `persons` subcollections (collectionGroup)
+  /// for a matching PIN — works no matter how many persons/guardians exist.
   Future<AppUser?> signIn(UserRole role, String pin) async {
-    final roleKey = role == UserRole.person ? 'person' : 'guardian';
-    final snaps = await _families.get();
-
-    for (final doc in snaps.docs) {
-      final roleMap = doc.data()[roleKey] as Map<String, dynamic>?;
-      if (roleMap != null && roleMap['pin'] == pin) {
-        _auth.currentUser ?? await _auth.signInAnonymously();
-        await _saveSession(doc.id, role); // ← familyId save karo
-        return AppUser.fromMap(roleMap);
-      }
+    // Make sure we're authenticated BEFORE reading Firestore, otherwise
+    // security rules (auth != null) reject the read with permission-denied.
+    if (_auth.currentUser == null) {
+      await _auth.signInAnonymously();
     }
-    return null;
+
+    if (role == UserRole.guardian) {
+      final snaps = await _families.get();
+      for (final doc in snaps.docs) {
+        final roleMap = doc.data()['guardian'] as Map<String, dynamic>?;
+        if (roleMap != null && roleMap['pin'] == pin) {
+          await _saveSession(doc.id, role);
+          return AppUser.fromMap(roleMap);
+        }
+      }
+      return null;
+    } else {
+      final snaps = await _db.collectionGroup('persons').get();
+      for (final doc in snaps.docs) {
+        if (doc.data()['pin'] == pin) {
+          // doc.reference.parent is `persons`, .parent.parent is the family doc.
+          final familyId = doc.reference.parent.parent!.id;
+          await _saveSession(familyId, role, personId: doc.id);
+          return AppUser.fromMap(doc.data());
+        }
+      }
+      return null;
+    }
   }
 
   Future<void> signOut() async {
@@ -285,33 +300,55 @@ class FirebaseAuthService {
     return newCode;
   }
 
+  // ─── Linked persons (one guardian ↔ many persons) ────────────────────────
+
+  /// Live list of every person linked to the CURRENTLY signed-in guardian.
+  /// Used to power the "linked persons" dropdown on the guardian's profile,
+  /// per-alert sender name/call, and the dashboard's call button.
+  Stream<List<AppUser>> watchLinkedPersons() async* {
+    final session = await getSavedSession();
+    if (session == null || session.roleKey != 'guardian') {
+      yield const [];
+      return;
+    }
+    yield* _personsCol(session.familyId)
+        .orderBy('name')
+        .snapshots()
+        .map((snap) => snap.docs.map((d) => AppUser.fromMap(d.data())).toList());
+  }
+
   // ─── Profile updates ─────────────────────────────────────────────────────
 
-  Future<bool> changePersonPin(String newPin) async {
+  /// Changes the PIN for one specific linked person (picked from the
+  /// guardian's linked-persons dropdown). Scoped to the CURRENTLY signed-in
+  /// guardian's own family — never touches another guardian's persons.
+  Future<bool> changePersonPin(String personId, String newPin) async {
     if (newPin.length != 4) return false;
-    // Find person's family doc and update.
-    final snaps = await _families.get();
-    for (final doc in snaps.docs) {
-      if (doc.data().containsKey('person')) {
-        await doc.reference.set(
-          {'person': {'pin': newPin}},
-          SetOptions(merge: true),
-        );
-        return true;
-      }
-    }
-    return false;
+    final session = await getSavedSession();
+    if (session == null || session.roleKey != 'guardian') return false;
+
+    await _personsCol(session.familyId).doc(personId).set(
+      {'pin': newPin},
+      SetOptions(merge: true),
+    );
+    return true;
   }
 
   Future<void> updateProfile(AppUser updated) async {
-    final roleKey = updated.role == UserRole.person ? 'person' : 'guardian';
-    final snaps = await _families.get();
-    for (final doc in snaps.docs) {
-      final roleMap = doc.data()[roleKey] as Map<String, dynamic>?;
-      if (roleMap != null && roleMap['uid'] == updated.uid) {
-        await doc.reference.set({roleKey: updated.toMap()}, SetOptions(merge: true));
-        return;
-      }
+    final session = await getSavedSession();
+    if (session == null) return;
+
+    if (updated.role == UserRole.guardian) {
+      await _families.doc(session.familyId).set(
+        {'guardian': updated.toMap()},
+        SetOptions(merge: true),
+      );
+    } else {
+      final personId = session.personId.isNotEmpty ? session.personId : updated.id;
+      await _personsCol(session.familyId).doc(personId).set(
+        updated.toMap(),
+        SetOptions(merge: true),
+      );
     }
   }
 }

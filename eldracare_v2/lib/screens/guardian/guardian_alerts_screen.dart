@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../theme/app_colors.dart';
 import '../../providers/alert_provider.dart';
+import '../../providers/linked_persons_provider.dart';
 import '../../widgets/alert_widgets.dart';
 import '../../widgets/back_header_button.dart';
 
@@ -52,6 +53,37 @@ class _GuardianAlertsScreenState extends ConsumerState<GuardianAlertsScreen> {
     }
   }
 
+  // ─── Call whichever person raised this alert ──────────────────────────────
+
+  Future<void> _callPerson(String phone) async {
+    if (phone.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text('No phone number on file for this person.'),
+          ),
+        );
+      }
+      return;
+    }
+    final Uri callUri = Uri(scheme: 'tel', path: phone);
+    if (await canLaunchUrl(callUri)) {
+      await launchUrl(callUri, mode: LaunchMode.externalApplication);
+    } else {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: Colors.red,
+            content: Text('Unable to start call.',
+                style: TextStyle(color: Colors.white)),
+          ),
+        );
+      }
+    }
+  }
+
   // ─── Send Acknowledged notification to person ─────────────────────────────
 
  Future<void> _sendAcknowledged(BuildContext context, String alertId) async {
@@ -79,6 +111,9 @@ class _GuardianAlertsScreenState extends ConsumerState<GuardianAlertsScreen> {
   @override
   Widget build(BuildContext context) {
     final alerts = ref.watch(alertProvider).alerts;
+    final linkedPersons = ref.watch(linkedPersonsProvider).value ?? [];
+    // uid → phone, so we know who to call straight from the alert card.
+    final phoneByUid = {for (final p in linkedPersons) p.uid: p.phone};
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 110),
@@ -274,7 +309,14 @@ class _GuardianAlertsScreenState extends ConsumerState<GuardianAlertsScreen> {
                   ),
                 ),
 
-                child: AlertCard(entry: alert, isLatest: e.key == 0),
+                child: AlertCard(
+                  entry: alert,
+                  isLatest: e.key == 0,
+                  senderLabel: alert.senderName,
+                  onCall: alert.senderId.isEmpty
+                      ? null
+                      : () => _callPerson(phoneByUid[alert.senderId] ?? ''),
+                ),
               ),
             );
           }),

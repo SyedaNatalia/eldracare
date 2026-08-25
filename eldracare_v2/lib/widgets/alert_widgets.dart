@@ -7,8 +7,19 @@ import '../theme/app_colors.dart';
 class AlertCard extends StatelessWidget {
   final AlertEntry entry;
   final bool isLatest;
+  /// Shown when a guardian has multiple linked persons — makes it clear
+  /// who this alert is from. Pass null to hide (e.g. on person's own screen).
+  final String? senderLabel;
+  /// If provided, shows a call button that invokes this when tapped.
+  final VoidCallback? onCall;
 
-  const AlertCard({super.key, required this.entry, this.isLatest = false});
+  const AlertCard({
+    super.key,
+    required this.entry,
+    this.isLatest = false,
+    this.senderLabel,
+    this.onCall,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -79,6 +90,36 @@ class AlertCard extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (senderLabel != null && senderLabel!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2, bottom: 2),
+                    child: Row(
+                      children: [
+                        Icon(Icons.person_rounded, size: 13, color: s.color),
+                        const SizedBox(width: 4),
+                        Text('From: $senderLabel',
+                            style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: s.color)),
+                        if (onCall != null) ...[
+                          const SizedBox(width: 8),
+                          InkWell(
+                            onTap: onCall,
+                            borderRadius: BorderRadius.circular(20),
+                            child: Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: s.color.withOpacity(0.15),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(Icons.call_rounded, size: 13, color: s.color),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 12,

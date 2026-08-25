@@ -3,8 +3,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../models/app_user.dart';
 import '../../providers/alert_provider.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/linked_persons_provider.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/alert_widgets.dart';
 
@@ -22,10 +24,11 @@ class GuardianDashboardScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final alertState = ref.watch(alertProvider);
     final user = ref.watch(currentUserProvider);
-    return _buildContent(context, alertState, user);
+    final persons = ref.watch(linkedPersonsProvider).value ?? [];
+    return _buildContent(context, alertState, user, persons);
   }
 
-  Widget _buildContent(BuildContext context, AlertState alertState, dynamic user) {
+  Widget _buildContent(BuildContext context, AlertState alertState, dynamic user, List<AppUser> persons) {
     final recent = alertState.alerts.take(3).toList();
     final unread = alertState.unreadCount;
     final now = DateTime.now();
@@ -171,7 +174,11 @@ class GuardianDashboardScreen extends ConsumerWidget {
               const SizedBox(height: 14),
 
               Text(
-                'Person: ${user.linkedPersonName}',
+                persons.isEmpty
+                    ? 'No person linked yet'
+                    : persons.length == 1
+                        ? 'Person: ${persons.first.name}'
+                        : 'Persons: ${persons.map((p) => p.name).join(', ')}',
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 17,
@@ -198,7 +205,7 @@ class GuardianDashboardScreen extends ConsumerWidget {
                 borderRadius: BorderRadius.circular(14),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(14),
-                  onTap: () => _showCallOptions(context, user),
+                  onTap: () => _showCallOptions(context, persons),
                   child: const Padding(
                     padding:
                         EdgeInsets.symmetric(horizontal: 20, vertical: 14),
@@ -292,12 +299,64 @@ class GuardianDashboardScreen extends ConsumerWidget {
     );
   }
 
-  void _showCallOptions(BuildContext context, dynamic user) {
-  final phone = user?.linkedPersonPhone ?? '';
-
-  if (phone.isEmpty) {
+  void _showCallOptions(BuildContext context, List<AppUser> persons) {
+  if (persons.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('No phone number on file for the person yet.')),
+    );
+    return;
+  }
+
+  // Multiple linked persons — let the guardian pick who to call first.
+  if (persons.length > 1) {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40, height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              const SizedBox(height: 20),
+              const Text('Who do you want to call?',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 12),
+              ...persons.map((p) => ListTile(
+                    leading: const CircleAvatar(child: Icon(Icons.person_rounded)),
+                    title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Text(p.phone.isEmpty ? 'No phone on file' : p.phone),
+                    onTap: () {
+                      Navigator.pop(context);
+                      _showSinglePersonCallSheet(context, p.name, p.phone);
+                    },
+                  )),
+            ],
+          ),
+        ),
+      ),
+    );
+    return;
+  }
+
+  // Only one linked person — go straight to the call sheet.
+  final person = persons.first;
+  _showSinglePersonCallSheet(context, person.name, person.phone);
+}
+
+void _showSinglePersonCallSheet(BuildContext context, String name, String phone) {
+  if (phone.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('No phone number on file for $name yet.')),
     );
     return;
   }
@@ -321,8 +380,8 @@ class GuardianDashboardScreen extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 20),
-            const Text('Call Person',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            Text('Call $name',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             const SizedBox(height: 20),
             ListTile(
               leading: Container(

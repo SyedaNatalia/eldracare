@@ -50,7 +50,11 @@ class AuthNotifier extends Notifier<AuthState> {
       }
       state = state.copyWith(isLoading: false, errorMessage: 'Incorrect PIN. Try again.');
       return false;
-    } catch (e) {
+    } catch (e, st) {
+      // ignore: avoid_print
+      print('LOGIN ERROR ==> $e');
+      // ignore: avoid_print
+      print(st);
       state = state.copyWith(isLoading: false, errorMessage: 'Could not sign in. Check your connection.');
       return false;
     }
@@ -95,7 +99,11 @@ class AuthNotifier extends Notifier<AuthState> {
       );
       state = AuthState(currentUser: user, isAuthenticated: true);
       return true;
-    } catch (e) {
+    } catch (e, st) {
+      // ignore: avoid_print
+      print('SIGNUP GUARDIAN ERROR ==> $e');
+      // ignore: avoid_print
+      print(st);
       state = state.copyWith(isLoading: false, errorMessage: 'Signup failed. Check your connection.');
       return false;
     }
@@ -119,7 +127,11 @@ class AuthNotifier extends Notifier<AuthState> {
       );
       state = AuthState(currentUser: user, isAuthenticated: true);
       return true;
-    } catch (e) {
+    } catch (e, st) {
+      // ignore: avoid_print
+      print('SIGNUP PERSON ERROR ==> $e');
+      // ignore: avoid_print
+      print(st);
       final msg = e.toString().contains('invalid-pairing-code')
           ? 'Invalid pairing code. Please ask your guardian for the correct code.'
           : 'Signup failed. Check your connection.';
@@ -133,7 +145,8 @@ class AuthNotifier extends Notifier<AuthState> {
     state = AuthState(currentUser: user, isAuthenticated: true);
   }
 
-  Future<bool> changePersonPin(String newPin) => _service.changePersonPin(newPin);
+  Future<bool> changePersonPin(String personId, String newPin) =>
+      _service.changePersonPin(personId, newPin);
 
   /// Regenerates the guardian's pairing code and updates local state.
   Future<String?> regeneratePairingCode() async {

@@ -67,6 +67,8 @@ class AlertEntry {
   final String note;
   final bool acknowledged;       
   final String? acknowledgedBy; 
+  final String senderId;   // uid of the person who raised this alert
+  final String senderName; // display name of that person, e.g. "Ali Khan"
 
   const AlertEntry({
     required this.id,
@@ -78,6 +80,8 @@ class AlertEntry {
     required this.note,
     this.acknowledged = false,     
     this.acknowledgedBy,
+    this.senderId = '',
+    this.senderName = '',
   });
 
   String get timeAgo {
@@ -98,6 +102,8 @@ class AlertEntry {
     'note': note,
     'acknowledged': acknowledged,
     'acknowledgedBy': acknowledgedBy,
+    'senderId': senderId,
+    'senderName': senderName,
   };
 
   factory AlertEntry.fromMap(Map<String, dynamic> m) => AlertEntry(
@@ -110,5 +116,7 @@ class AlertEntry {
     note: m['note'] ?? '',
     acknowledged: m['acknowledged'] ?? false,
     acknowledgedBy: m['acknowledgedBy'],
+    senderId: m['senderId'] ?? '',
+    senderName: m['senderName'] ?? '',
   );
 }
